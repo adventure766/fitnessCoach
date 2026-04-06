@@ -1,0 +1,54 @@
+/* ── Theme Variables ── */
+:root[data-theme="dark"] {
+  --bg:           #0f0f0f;
+  --bg-2:         #1a1a1a;
+  --bg-3:         #242424;
+  --bg-4:         #2e2e2e;
+  --border:       #2a2a2a;
+  --border-2:     #222;
+  --text:         #ffffff;
+  --text-2:       rgba(255,255,255,0.75);
+  --text-3:       rgba(255,255,255,0.45);
+  --text-4:       rgba(255,255,255,0.25);
+  --input-bg:     #1a1a1a;
+  --bubble-ai:    #1e1e1e;
+  --bubble-text:  rgba(255,255,255,0.88);
+  --card-bg:      #1a1a1a;
+  --modal-bg:     #0f0f0f;
+  --shadow:       rgba(0,0,0,0.4);
+  --green:        rgb(8, 122, 8);
+  --green-bright: rgb(8, 200, 8);
+  --sidebar-bg:   #1a1a1a;
+}
+
+:root[data-theme="light"] {
+  --bg:           #f4f6f8;
+  --bg-2:         #ffffff;
+  --bg-3:         #f0f0f0;
+  --bg-4:         #e8e8e8;
+  --border:       #e0e0e0;
+  --border-2:     #d0d0d0;
+  --text:         #111111;
+  --text-2:       rgba(0,0,0,0.75);
+  --text-3:       rgba(0,0,0,0.5);
+  --text-4:       rgba(0,0,0,0.3);
+  --input-bg:     #ffffff;
+  --bubble-ai:    #f0f0f0;
+  --bubble-text:  rgba(0,0,0,0.85);
+  --card-bg:      #ffffff;
+  --modal-bg:     #f4f6f8;
+  --shadow:       rgba(0,0,0,0.1);
+  --green:        rgb(8, 122, 8);
+  --green-bright: rgb(6, 160, 6);
+  --sidebar-bg:   #ffffff;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  background: var(--bg);
+  color: var(--text);
+  transition: background 0.25s, color 0.25s;
+}

@@ -1,0 +1,392 @@
+import React, { useState, useRef, useEffect } from "react";
+import { useNavigate, Link } from "react-router-dom";
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import { supabase } from "../supabase/connection";
+import MultiStepForm from "../components/multistepform/MultiStepForm";
+import { GiWeightScale, GiBodyHeight } from "react-icons/gi";
+import { MdFoodBank, MdOutlineEditNote, MdPublic } from "react-icons/md";
+import { RiRobot2Line, RiDashboardLine } from "react-icons/ri";
+import { FiSend, FiLogOut, FiMenu, FiX, FiSun, FiMoon } from "react-icons/fi";
+import { IoPersonCircleOutline } from "react-icons/io5";
+import { IoMdClose } from "react-icons/io";
+import { useTheme } from "../context/ThemeContext";
+import { jsPDF } from "jspdf";
+import "./bot.css";
+
+const genAI = new GoogleGenerativeAI(process.env.REACT_APP_GEMINI_KEY);
+const model = genAI.getGenerativeModel({
+  model: "gemini-2.5-flash",
+  generationConfig: {
+    responseMimeType: "application/json",
+    thinkingConfig: { thinkingBudget: 0 }, // disable thinking mode — returns clean JSON
+  },
+});
+
+const getReadyPrompts = (profile) => [
+  `Give me a ${profile.goal_type?.replace("_", " ") || "fitness"} plan`,
+  `What should I eat today?`,
+  `Create a weekly workout plan for me`,
+  `How many calories should I eat to reach my goal?`,
+  `Give me a ${profile.diet_preference?.replace("_", " ") || "healthy"} diet plan`,
+  `What exercises suit my equipment?`,
+];
+
+const buildPrompt = (profile, question) =>
+  `You are an AI Fitness and Diet Coach. Help with fitness, diet, and health only. Refuse anything unrelated.
+
+Always respond using one of these exact JSON structures:
+For plans: {"type":"plan","planType":"diet","data":{"title":"...","items":[{"name":"...","time":"...","details":["..."]}]}}
+For advice: {"type":"advice","data":{"text":"..."}}
+For off-topic: {"type":"error","data":{"text":"..."}}
+
+User: ${profile.name}, ${profile.age}y, ${profile.gender}, ${profile.weight}kg, ${profile.height}cm
+Goal: ${profile.goal_type?.replace("_", " ")} | Target: ${profile.target_weight}kg in ${profile.timeline} weeks
+BMI: ${profile.bmi} (${profile.bmi_category}) | BMR: ${profile.bmr} kcal | TDEE: ${profile.daily_calories} kcal
+Activity: ${profile.activity_level} | Workouts: ${profile.workout_days}x/week | Sleep: ${profile.sleep_hours}h
+Diet: ${profile.diet_preference?.replace("_", " ")} | Allergies: ${profile.allergies || "none"}
+Budget: ${profile.budget} | Country: ${profile.country} | Gym: ${profile.gym_access} | Equipment: ${profile.equipment_type?.replace("_", " ")}
+
+Question: ${question}`;
+
+const parseGeminiResponse = (raw) => {
+  // With responseMimeType: application/json, response should always be valid JSON
+  try {
+    const result = JSON.parse(raw);
+    // Handle double-encoded JSON
+    if (typeof result === "string") return JSON.parse(result);
+    return result;
+  } catch {}
+
+  // Fallback: extract JSON block
+  const match = raw.match(/\{[\s\S]*\}/);
+  if (match) {
+    try { return JSON.parse(match[0]); } catch {}
+  }
+
+  return { type: "advice", data: { text: raw } };
+};
+
+const downloadPlanPDF = (parsed) => {
+  const doc = new jsPDF();
+  const pageW = doc.internal.pageSize.getWidth();
+  const margin = 16;
+  const maxW = pageW - margin * 2;
+  let y = 20;
+
+  const checkPage = (needed = 10) => {
+    if (y + needed > 280) { doc.addPage(); y = 20; }
+  };
+
+  // Title
+  doc.setFontSize(18);
+  doc.setFont("helvetica", "bold");
+  doc.setTextColor(8, 122, 8);
+  const titleLines = doc.splitTextToSize(parsed.data.title, maxW);
+  doc.text(titleLines, margin, y);
+  y += titleLines.length * 8 + 6;
+
+  // Divider
+  doc.setDrawColor(8, 122, 8);
+  doc.setLineWidth(0.5);
+  doc.line(margin, y, pageW - margin, y);
+  y += 8;
+
+  parsed.data.items.forEach((item) => {
+    checkPage(14);
+
+    // Item name
+    doc.setFontSize(12);
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(30, 30, 30);
+    const nameLines = doc.splitTextToSize(item.name, maxW);
+    doc.text(nameLines, margin, y);
+    y += nameLines.length * 6;
+
+    // Time badge
+    if (item.time) {
+      doc.setFontSize(9);
+      doc.setFont("helvetica", "italic");
+      doc.setTextColor(120, 120, 120);
+      doc.text(item.time, margin, y);
+      y += 5;
+    }
+
+    // Details
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(60, 60, 60);
+    item.details.forEach((detail) => {
+      const lines = doc.splitTextToSize(`• ${detail}`, maxW - 4);
+      checkPage(lines.length * 5 + 2);
+      doc.text(lines, margin + 2, y);
+      y += lines.length * 5 + 1;
+    });
+
+    y += 6;
+    checkPage(4);
+    doc.setDrawColor(220, 220, 220);
+    doc.setLineWidth(0.2);
+    doc.line(margin, y, pageW - margin, y);
+    y += 6;
+  });
+
+  // Footer
+  const pageCount = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFontSize(8);
+    doc.setTextColor(160, 160, 160);
+    doc.text("Generated by AI Fitness Coach", margin, 290);
+    doc.text(`Page ${i} of ${pageCount}`, pageW - margin - 20, 290);
+  }
+
+  doc.save(`${parsed.data.title.replace(/[^a-z0-9]/gi, "_")}.pdf`);
+};
+
+// ── Message renderers ────────────────────────────────────────────
+const PlanBubble = ({ parsed }) => (
+  <div>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+      <div className="cb-plan-title" style={{ margin: 0 }}>{parsed.data.title}</div>
+      <button
+        onClick={() => downloadPlanPDF(parsed)}
+        style={{
+          background: "rgb(8,122,8)", color: "white", border: "none",
+          borderRadius: "8px", padding: "5px 12px", fontSize: "12px",
+          cursor: "pointer", display: "flex", alignItems: "center", gap: "5px",
+          flexShrink: 0, marginLeft: 12,
+        }}
+      >
+        ⬇ PDF
+      </button>
+    </div>
+    <table className="cb-plan-table">
+      <thead>
+        <tr><th>Name</th><th>Time</th><th>Details</th></tr>
+      </thead>
+      <tbody>
+        {parsed.data.items.map((item, i) => (
+          <tr key={i}>
+            <td>{item.name}</td>
+            <td>{item.time || "—"}</td>
+            <td>{item.details.join(", ")}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+);
+
+const AiBubble = ({ parsed }) => {
+  if (!parsed) return null;
+
+  // Handle case where parsed.data.text is itself a JSON string
+  if (parsed.type === "advice" && typeof parsed.data?.text === "string") {
+    try {
+      const inner = JSON.parse(parsed.data.text);
+      if (inner && inner.type) return <AiBubble parsed={inner} />;
+    } catch {}
+  }
+
+  if (parsed.type === "plan") return <PlanBubble parsed={parsed} />;
+  return <span>{parsed.data?.text}</span>;
+};
+
+const TypingIndicator = () => (
+  <div className="cb-bubble-row">
+    <div className="cb-avatar ai"><RiRobot2Line /></div>
+    <div className="cb-typing"><span /><span /><span /></div>
+  </div>
+);
+
+// ── Main ChatBot ─────────────────────────────────────────────────
+const ChatBot = ({ fitnessData, onProfileUpdate }) => {
+  const navigate = useNavigate();
+  const { dark, toggle } = useTheme();
+
+  const [messages, setMessages] = useState([
+    {
+      role: "ai",
+      parsed: {
+        type: "advice",
+        data: { text: `Hey ${fitnessData?.name || "there"}! I'm your AI fitness coach. Use the quick prompts below or ask me anything about workouts, diet, or your fitness goals!` }
+      }
+    }
+  ]);
+  const [input, setInput]             = useState("");
+  const [loading, setLoading]         = useState(false);
+  const [editOpen, setEditOpen]       = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const bottomRef = useRef(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  const send = async (text) => {
+    const q = (text || input).trim();
+    if (!q || loading) return;
+
+    setInput("");
+    setMessages((prev) => [...prev, { role: "user", text: q }]);
+    setLoading(true);
+
+    const prompt = buildPrompt(fitnessData || {}, q);
+    let parsed = null;
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const result = await model.generateContent(prompt);
+        const raw = result.response.text().trim();
+        console.log("RAW:", raw);
+        parsed = parseGeminiResponse(raw);
+        console.log("PARSED:", parsed);
+        break;
+      } catch (e) {
+        const is503 = e?.message?.includes("503");
+        const is429 = e?.message?.includes("429");
+        console.error(`Attempt ${attempt}:`, e?.message);
+        if (is503 && attempt < 3) {
+          await new Promise((r) => setTimeout(r, 2000 * attempt));
+          continue;
+        }
+        parsed = {
+          type: "error",
+          data: {
+            text: is503
+              ? "The AI is experiencing high demand. Please try again in a moment."
+              : is429
+              ? "Rate limit reached. Please wait a minute and try again."
+              : `Error: ${e?.message || "Unknown error"}`
+          }
+        };
+        break;
+      }
+    }
+
+    setMessages((prev) => [...prev, { role: "ai", parsed }]);
+    setLoading(false);
+  };
+
+  const handleKey = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  };
+
+  const logout = async () => {
+    await supabase.auth.signOut();
+    navigate("/login");
+  };
+
+  const profile      = fitnessData || {};
+  const readyPrompts = getReadyPrompts(profile);
+
+  return (
+    <div className="cb-layout">
+      {sidebarOpen && <div className="cb-backdrop" onClick={() => setSidebarOpen(false)} />}
+
+      {/* Sidebar */}
+      <aside className={`cb-sidebar ${sidebarOpen ? "open" : ""}`}>
+        <div className="cb-sidebar-title"><RiRobot2Line /> AI Fitness Coach</div>
+
+        <div className="cb-profile-card">
+          <div className="cb-profile-name"><IoPersonCircleOutline /> {profile.name || "User"}</div>
+          <div className="cb-profile-tag">{profile.goal_type?.replace("_", " ") || "—"}</div>
+          <div className="cb-profile-stat"><GiWeightScale /> {profile.weight}kg &nbsp;·&nbsp; <GiBodyHeight /> {profile.height}cm</div>
+          <div className="cb-profile-stat"><MdFoodBank /> {profile.diet_preference?.replace("_", " ")}</div>
+          <div className="cb-profile-stat"><MdPublic /> {profile.country}</div>
+        </div>
+
+        <button className="cb-btn-edit" onClick={() => { setEditOpen(true); setSidebarOpen(false); }}>
+          <MdOutlineEditNote /> Edit Profile
+        </button>
+
+        <Link to="/dashboard" className="cb-btn-dashboard">
+          <RiDashboardLine /> Dashboard
+        </Link>
+
+        <button className="cb-theme-toggle" onClick={toggle}>
+          {dark ? <FiSun /> : <FiMoon />}
+          {dark ? "Light Mode" : "Dark Mode"}
+        </button>
+
+        <button className="cb-btn-logout" onClick={logout}>
+          <FiLogOut /> Sign Out
+        </button>
+      </aside>
+
+      {/* Chat */}
+      <main className="cb-main">
+        <div className="cb-header">
+          <button className="cb-menu-btn" onClick={() => setSidebarOpen((o) => !o)}>
+            {sidebarOpen ? <FiX /> : <FiMenu />}
+          </button>
+          <RiRobot2Line className="cb-header-icon" />
+          <span className="cb-header-title">AI Coach</span>
+          <button
+            className="cb-theme-toggle"
+            onClick={toggle}
+            style={{ width: "auto", padding: "6px 14px", marginLeft: "auto", border: "1px solid var(--border)", borderRadius: "8px" }}
+          >
+            {dark ? <FiSun /> : <FiMoon />}
+            {dark ? "Light" : "Dark"}
+          </button>
+        </div>
+
+        <div className="cb-messages">
+          {messages.map((msg, i) => (
+            <div key={i} className={`cb-bubble-row ${msg.role === "user" ? "user" : ""}`}>
+              <div className={`cb-avatar ${msg.role === "user" ? "user" : "ai"}`}>
+                {msg.role === "user" ? <IoPersonCircleOutline /> : <RiRobot2Line />}
+              </div>
+              <div className={`cb-bubble ${msg.role === "user" ? "user" : "ai"}`}>
+                {msg.role === "user" ? msg.text : <AiBubble parsed={msg.parsed} />}
+              </div>
+            </div>
+          ))}
+          {loading && <TypingIndicator />}
+          <div ref={bottomRef} />
+        </div>
+
+        {messages.length <= 1 && !loading && (
+          <div className="cb-prompts">
+            {readyPrompts.map((p, i) => (
+              <button key={i} className="cb-prompt-chip" onClick={() => send(p)}>
+                {p}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="cb-input-bar">
+          <input
+            className="cb-input"
+            placeholder="Ask about workouts, diet, or your fitness goals..."
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKey}
+            disabled={loading}
+          />
+          <button className="cb-send-btn" onClick={() => send()} disabled={!input.trim() || loading}>
+            <FiSend />
+          </button>
+        </div>
+      </main>
+
+      {editOpen && (
+        <div className="cb-modal-overlay" onClick={(e) => { if (e.target.classList.contains("cb-modal-overlay")) setEditOpen(false); }}>
+          <div className="cb-modal">
+            <div className="cb-modal-close">
+              <button onClick={() => setEditOpen(false)}><IoMdClose /></button>
+            </div>
+            <MultiStepForm
+              prefill={fitnessData}
+              onDone={(updated) => { onProfileUpdate(updated); setEditOpen(false); }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default ChatBot;

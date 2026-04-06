@@ -1,0 +1,52 @@
+.message {
+  background-color: var(--card-bg);
+  display: flex;
+  border: 1px solid green;
+  border-radius: 5px;
+  align-items: center;
+  height: 35px;
+  width: 220px;
+  padding: 0% 0% 0% 1%;
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 999;
+  animation-name: hide;
+  animation-duration: 1s;
+  animation-fill-mode: forwards;
+}
+@keyframes hide {
+    0%{
+        margin-top: -10%;
+    }
+
+    100%{
+        margin-top: 2%;
+        opacity: 1;
+    }
+}
+
+.message h3 {
+  font-size: 15px;
+  color: var(--text);
+  font-weight: normal;
+  display: flex;
+  width: 110%;
+  gap: 10px;
+}
+
+.message h3 span{
+    display: flex;
+    margin: 2% 0% 0% 0%;
+}
+
+.tick-icon{
+    color: green;
+    display: flex;
+    font-size: 26px;
+    margin-right: 5px;
+}
+
+.tick-icon.fail{
+    color: rgb(209, 0, 0);
+}

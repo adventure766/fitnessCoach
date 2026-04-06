@@ -1,0 +1,8 @@
+[project]
+id = "hbcgzijovwvhfodoyimz"
+
+[functions.daily-reminder]
+verify_jwt = false
+
+[functions.daily-reminder.cron]
+schedule = "0 8 * * *"
